@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ISO SYSTEM - لوحة المالك</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0f172a" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #0f172a;
+      color: #f8fafc;
+      font-family: 'Tajawal', sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      gap: 16px;
+      text-align: center;
+    }
+    h1 { font-size: 22px; color: #818cf8; margin-bottom: 8px; }
+    p { color: #94a3b8; font-size: 14px; line-height: 1.8; max-width: 320px; }
+    button, a.btn {
+      width: 100%;
+      max-width: 320px;
+      padding: 14px;
+      border-radius: 10px;
+      border: none;
+      font-size: 16px;
+      font-weight: bold;
+      cursor: pointer;
+      text-decoration: none;
+      display: block;
+    }
+    .btn-primary { background-color: #818cf8; color: white; }
+    .btn-secondary { background-color: #1e293b; color: #f8fafc; border: 1px solid #334155; }
+    #status { font-size: 13px; color: #10b981; min-height: 18px; }
+  </style>
+</head>
+<body>
+  <h1>👑 ISO SYSTEM - لوحة المالك</h1>
+  <p>اضغط الزر بالأسفل مرة واحدة لتفعيل الإشعارات على هذا الجهاز، ثم استخدم زر فتح اللوحة كالعادة.</p>
+
+  <button class="btn-primary" id="subscribeBtn">🔔 تفعيل الإشعارات</button>
+  <div id="status"></div>
+  <a class="btn btn-secondary" href="https://iso-owner-app-e7xt5g9ecpfpeamhe4qsem.streamlit.app/">📊 فتح لوحة المالك</a>
+
+  <script type="module">
+    import { neon } from 'https://esm.sh/@neondatabase/serverless'
+
+    const DATABASE_URL =
+      'postgresql://neondb_owner:npg_cXHMGpT80QUt@ep-fragrant-water-alyos8cz-pooler.c-3.eu-central-1.aws.neon.tech/neondb?sslmode=require'
+    const VAPID_PUBLIC_KEY = 'BBT-PPkhe1sjf-bZ5-i61ESokfjN2Kx9MPxj5jqp1SNcGoavJjFueJ9Np2tVPYZP2b-qmCVWvsy4y8yvlLCR6f0'
+
+    const sql = neon(DATABASE_URL)
+    const statusEl = document.getElementById('status')
+
+    function urlBase64ToUint8Array(base64String) {
+      const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
+      const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/')
+      const rawData = window.atob(base64)
+      return Uint8Array.from([...rawData].map((c) => c.charCodeAt(0)))
+    }
+
+    function toBase64Url(buffer) {
+      return btoa(String.fromCharCode(...new Uint8Array(buffer)))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '')
+    }
+
+    document.getElementById('subscribeBtn').addEventListener('click', async () => {
+      try {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+          statusEl.style.color = '#ef4444'
+          statusEl.textContent = 'هذا المتصفح لا يدعم الإشعارات.'
+          return
+        }
+
+        const permission = await Notification.requestPermission()
+        if (permission !== 'granted') {
+          statusEl.style.color = '#ef4444'
+          statusEl.textContent = 'لم يتم منح إذن الإشعارات.'
+          return
+        }
+
+        const reg = await navigator.serviceWorker.register('./sw.js')
+        await navigator.serviceWorker.ready
+
+        let sub = await reg.pushManager.getSubscription()
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+          })
+        }
+
+        const p256dh = toBase64Url(sub.getKey('p256dh'))
+        const auth = toBase64Url(sub.getKey('auth'))
+
+        await sql`
+          INSERT INTO web_push_subscriptions (endpoint, p256dh, auth)
+          VALUES (${sub.endpoint}, ${p256dh}, ${auth})
+          ON CONFLICT (endpoint) DO UPDATE SET p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth
+        `
+
+        statusEl.style.color = '#10b981'
+        statusEl.textContent = '✅ تم تفعيل الإشعارات بنجاح!'
+      } catch (e) {
+        statusEl.style.color = '#ef4444'
+        statusEl.textContent = 'فشل: ' + e.message
+      }
+    })
+  </script>
+</body>
+</html>
